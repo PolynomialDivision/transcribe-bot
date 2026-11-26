@@ -1,0 +1,20 @@
+[package]
+name        = "transcribe-bot"
+version     = "0.1.0"
+edition     = "2021"
+
+[[bin]]
+name = "transcribe-bot"
+path = "src/main.rs"
+
+[dependencies]
+anyhow             = "1"
+mxbot-common       = { git = "https://github.com/PolynomialDivision/mxbot-common" }
+reqwest            = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls"] }
+serde              = { version = "1", features = ["derive"] }
+tokio              = { version = "1", features = ["full"] }
+tracing            = "0.1"
+serde_json         = "1"
+
+[dev-dependencies]
+toml = "0.8"
