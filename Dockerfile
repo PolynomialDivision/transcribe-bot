@@ -1,10 +1,31 @@
 # syntax=docker/dockerfile:1
 # ── Base: chef + build deps ───────────────────────────────────────────────────
 FROM rust:1.100.1-slim-bookworm AS chef
-RUN cargo install cargo-chef --locked
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config libssl-dev libsqlite3-dev \
+    pkg-config libssl-dev libsqlite3-dev xz-utils \
     && rm -rf /var/lib/apt/lists/*
+# cargo-chef and sccache as their released static binaries, pinned by checksum, instead
+# of compiling both in every bot's build (about 3.5 minutes on a cold BuildKit cache,
+# 2026-10-21). To upgrade: the new release's URLs and their sha256 (the release lists them).
+ADD --checksum=sha256:aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d \
+    https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-x86_64-unknown-linux-musl.tar.xz /tmp/cargo-chef.tar.xz
+ADD --checksum=sha256:45f1447fbe231e3037bde351ef70677dd212216c8d62ae7ca409fecc4d6acc89 \
+    https://github.com/mozilla/sccache/releases/download/v0.18.0/sccache-v0.18.0-x86_64-unknown-linux-musl.tar.gz /tmp/sccache.tar.gz
+RUN tar -xJf /tmp/cargo-chef.tar.xz --strip-components=1 -C /usr/local/cargo/bin \
+        cargo-chef-x86_64-unknown-linux-musl/cargo-chef \
+    && tar -xzf /tmp/sccache.tar.gz --strip-components=1 -C /usr/local/cargo/bin \
+        sccache-v0.18.0-x86_64-unknown-linux-musl/sccache \
+    && rm /tmp/cargo-chef.tar.xz /tmp/sccache.tar.gz
+
+# sccache wraps rustc so identical compilation work (e.g. the matrix-sdk /
+# ruma / mxbot-common dependency graph shared by these bots) is reused from
+# one BuildKit cache mount instead of recompiled per project. Incremental
+# compilation writes its own per-crate cache that fights sccache's
+# object-level cache, so it's disabled here per sccache's own guidance.
+ENV RUSTC_WRAPPER=sccache \
+    SCCACHE_DIR=/sccache \
+    SCCACHE_CACHE_SIZE=20G \
+    CARGO_INCREMENTAL=0
 WORKDIR /build
 
 # ── Planner: capture the full dependency graph ────────────────────────────────
@@ -23,14 +44,16 @@ COPY --from=planner /build/recipe.json recipe.json
 
 RUN --mount=type=cache,id=shared-cargo-git,target=/usr/local/cargo/git,sharing=private \
     --mount=type=cache,id=shared-cargo-registry,target=/usr/local/cargo/registry,sharing=private \
+    --mount=type=cache,id=shared-sccache,target=/sccache \
     --mount=type=cache,id=transcribe-bot-target,target=/build/target \
     cargo chef cook --release --recipe-path recipe.json
 
 COPY . .
 RUN --mount=type=cache,id=shared-cargo-git,target=/usr/local/cargo/git,sharing=private \
     --mount=type=cache,id=shared-cargo-registry,target=/usr/local/cargo/registry,sharing=private \
+    --mount=type=cache,id=shared-sccache,target=/sccache \
     --mount=type=cache,id=transcribe-bot-target,target=/build/target \
-    cargo build --release && \
+    cargo build --release --locked && \
     cp target/release/transcribe-bot /transcribe-bot
 
 # ── Runtime ───────────────────────────────────────────────────────────────────

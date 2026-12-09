@@ -17,4 +17,6 @@ tracing            = "0.1"
 serde_json         = "1"
 
 [dev-dependencies]
+# The mock homeserver; also keeps the tests on the fleet's build of the SDK.
+mxbot-common = { git = "https://github.com/PolynomialDivision/mxbot-common", features = ["testing"] }
 toml = "0.8"
